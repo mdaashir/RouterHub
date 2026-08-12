@@ -67,9 +67,10 @@ function createMainWindow(): void {
     return { action: "deny" as const };
   });
 
-  const appPath = path.join(__dirname, "..", "app", "index.html");
+  const root = path.join(__dirname, "..", "..");
+  const appPath = path.join(root, "app", "index.html");
   mainWindow.loadFile(appPath).catch(() => {
-    mainWindow?.loadFile(path.join(__dirname, "loading.html"));
+    mainWindow?.loadFile(path.join(root, "shell", "loading.html"));
   });
 
   mainWindow.on("closed", () => {
