@@ -18,13 +18,15 @@
   "license": "MIT",
   "devDependencies": {
     "@electron-forge/cli": "^7.6.0",
-    "@electron-forge/maker-squirrel": "^7.6.0",
-    "@electron-forge/maker-zip": "^7.6.0",
     "@electron-forge/maker-deb": "^7.6.0",
     "@electron-forge/maker-dmg": "^7.6.0",
+    "@electron-forge/maker-squirrel": "^7.6.0",
+    "@electron-forge/maker-zip": "^7.6.0",
+    "@types/dockerode": "^4.0.1",
+    "@types/node": "^22.0.0",
+    "@types/semver": "^7.8.0",
     "electron": "^33.2.0",
-    "typescript": "^5.7.0",
-    "@types/node": "^22.0.0"
+    "typescript": "^5.7.0"
   },
   "dependencies": {
     "dockerode": "^4.0.9",
