@@ -1,5 +1,4 @@
 // Components — render from dm:state snapshot
-// Matches a0-launcher's component pattern
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) =>

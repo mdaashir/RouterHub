@@ -1,5 +1,4 @@
 // Renderer store — mutable state + snapshot + dm:state emission
-// Matches a0-launcher's docker-manager-store.js pattern
 
 const dockerManagerStore = {
   loading: false,

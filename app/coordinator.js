@@ -1,5 +1,4 @@
 // Coordinator — subscribes to preload events, calls refresh, renders
-// Matches a0-launcher's docker_manager.js pattern
 
 const api = window.dockerManagerAPI;
 const electron = window.electronAPI;
