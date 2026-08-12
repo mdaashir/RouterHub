@@ -1,9 +1,12 @@
 import { app, BrowserWindow, ipcMain, shell } from "electron";
 import * as path from "path";
+import { StateStore } from "./state_store";
+import { DockerManager, type ListenerEvent } from "./docker_manager";
 
 // Electron main process. Owns windows, IPC, and the Docker Manager bridge.
 
 let mainWindow: BrowserWindow | null = null;
+let dockerManager: DockerManager;
 
 // ── IPC channels (whitelist) ──────────────────────────────────────────
 const IPC = {
@@ -102,7 +105,7 @@ function validateInstanceId(id: unknown): string {
   return requireString(id, "instance id");
 }
 
-// ── IPC handlers (all return promises, structured errors) ──────────────
+// ── IPC handlers (wired to DockerManager) ─────────────────────────────
 function registerIpc(): void {
   ipcMain.handle(IPC.APP_INFO, () => getAppInfo());
 
@@ -116,78 +119,52 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  // These are stubs that will be wired to DockerManager later
-  ipcMain.handle(IPC.GET_STATE, async () => {
-    return { routers: {}, versions: {}, instances: [], remoteInstances: [], settings: {}, operations: [] };
-  });
-  ipcMain.handle(IPC.GET_RUNTIMES, async () => ({ endpoints: [], preferred: "default" }));
-  ipcMain.handle(IPC.START_RUNTIME, async () => ({ ok: false }));
-  ipcMain.handle(IPC.SETUP_RUNTIME, async () => ({ ok: false, status: "unavailable" }));
-  ipcMain.handle(IPC.PICK_RUNTIME, async (_event, id: unknown) => {
-    requireString(id, "runtime id");
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.GET_RELEASES, async (_event, routerId: unknown) => {
-    validateRouterId(routerId);
-    return { releases: [], tags: [] };
-  });
-  ipcMain.handle(IPC.INSTALL_VERSION, async (_event, routerId: unknown, tag: unknown) => {
-    validateRouterId(routerId);
-    validateTag(tag);
-    return { opId: "stub" };
-  });
-  ipcMain.handle(IPC.REMOVE_IMAGE, async (_event, routerId: unknown, tag: unknown) => {
-    validateRouterId(routerId);
-    validateTag(tag);
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.CREATE_INSTANCE, async (_event, routerId: unknown) => {
-    validateRouterId(routerId);
-    return { opId: "stub", instanceId: "stub" };
-  });
-  ipcMain.handle(IPC.START_INSTANCE, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.STOP_INSTANCE, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.RESTART_INSTANCE, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.DELETE_INSTANCE, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.CLONE_INSTANCE, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { opId: "stub" };
-  });
-  ipcMain.handle(IPC.RENAME_INSTANCE, async (_event, id: unknown, name: unknown) => {
-    validateInstanceId(id);
-    requireString(name, "name");
-    return { ok: true };
-  });
+  ipcMain.handle(IPC.GET_STATE, () => dockerManager.getState());
+  ipcMain.handle(IPC.GET_RUNTIMES, () => dockerManager.getRuntimes());
+  ipcMain.handle(IPC.START_RUNTIME, () => dockerManager.startRuntime());
+  ipcMain.handle(IPC.SETUP_RUNTIME, () => dockerManager.setupRuntime());
+  ipcMain.handle(IPC.PICK_RUNTIME, (_event, id: unknown) => dockerManager.pickRuntime(validateInstanceId(id)));
+
+  ipcMain.handle(IPC.GET_RELEASES, (_event, routerId: unknown) =>
+    dockerManager.getReleases(validateRouterId(routerId)));
+  ipcMain.handle(IPC.INSTALL_VERSION, (_event, routerId: unknown, tag: unknown) =>
+    dockerManager.installVersion(validateRouterId(routerId), validateTag(tag)));
+  ipcMain.handle(IPC.REMOVE_IMAGE, (_event, routerId: unknown, tag: unknown) =>
+    dockerManager.removeImage(validateRouterId(routerId), validateTag(tag)));
+
+  ipcMain.handle(IPC.CREATE_INSTANCE, (_event, routerId: unknown) =>
+    dockerManager.createInstance(validateRouterId(routerId)));
+  ipcMain.handle(IPC.START_INSTANCE, (_event, id: unknown) =>
+    dockerManager.startInstance(validateInstanceId(id)));
+  ipcMain.handle(IPC.STOP_INSTANCE, (_event, id: unknown) =>
+    dockerManager.stopInstance(validateInstanceId(id)));
+  ipcMain.handle(IPC.RESTART_INSTANCE, (_event, id: unknown) =>
+    dockerManager.restartInstance(validateInstanceId(id)));
+  ipcMain.handle(IPC.DELETE_INSTANCE, (_event, id: unknown) =>
+    dockerManager.deleteInstance(validateInstanceId(id)));
+  ipcMain.handle(IPC.CLONE_INSTANCE, (_event, id: unknown) =>
+    dockerManager.cloneInstance(validateInstanceId(id)));
+  ipcMain.handle(IPC.RENAME_INSTANCE, (_event, id: unknown, name: unknown) =>
+    dockerManager.renameInstance(validateInstanceId(id), requireString(name, "name")));
   ipcMain.handle(IPC.OPEN_UI, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { ok: true, url: "" };
+    const inst = await dockerManager.findInstance(validateInstanceId(id));
+    if (!inst.uiUrl) throw new Error("No UI URL for instance");
+    shell.openExternal(inst.uiUrl);
+    return { ok: true, url: inst.uiUrl };
   });
-  ipcMain.handle(IPC.GET_LOGS, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return "";
-  });
-  ipcMain.handle(IPC.SAVE_REMOTE, async (_event, opts: unknown) => {
-    const o = opts as Record<string, unknown>;
-    requireString(o?.url, "url");
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.DELETE_REMOTE, async (_event, id: unknown) => {
-    validateInstanceId(id);
-    return { ok: true };
-  });
-  ipcMain.handle(IPC.SET_SETTINGS, async () => ({ ok: true }));
+  ipcMain.handle(IPC.GET_LOGS, (_event, id: unknown) =>
+    dockerManager.getInstanceLogs(validateInstanceId(id)));
+
+  ipcMain.handle(IPC.SAVE_REMOTE, (_event, url: unknown, name?: unknown) =>
+    dockerManager.saveRemoteInstance(
+      requireString(url, "url"),
+      typeof name === "string" ? name : undefined
+    ));
+  ipcMain.handle(IPC.DELETE_REMOTE, (_event, id: unknown) =>
+    dockerManager.deleteRemoteInstance(validateInstanceId(id)));
+
+  ipcMain.handle(IPC.SET_SETTINGS, (_event, patch: unknown) =>
+    dockerManager.setSettings((patch as Record<string, unknown>) ?? {}));
 }
 
 // ── App lifecycle ─────────────────────────────────────────────────────
@@ -204,6 +181,18 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    const stateStore = new StateStore();
+    dockerManager = new DockerManager({ stateStore });
+
+    dockerManager.onEvent((event: ListenerEvent) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (event.name === "progress") {
+        mainWindow.webContents.send("docker:progress", event.payload);
+      } else if (event.name === "stateChanged") {
+        mainWindow.webContents.send("docker:state-changed", {});
+      }
+    });
+
     registerIpc();
     createMainWindow();
   });
