@@ -1,0 +1,188 @@
+// Coordinator — subscribes to preload events, calls refresh, renders
+// Matches a0-launcher's docker_manager.js pattern
+
+const api = window.dockerManagerAPI;
+const electron = window.electronAPI;
+const store = window.dockerManagerStore;
+
+function isErrorResponse(obj) {
+  return obj && typeof obj === "object" && typeof obj.message === "string";
+}
+
+// ── Toast system ───────────────────────────────────────────────────
+function toastIcon(type) {
+  if (type === "error") return "error";
+  if (type === "success") return "check_circle";
+  if (type === "warning") return "warning";
+  return "info";
+}
+
+function showToast(type, message, title = "") {
+  const stack = document.getElementById("toastStack");
+  if (!stack) return;
+  const toast = document.createElement("div");
+  toast.className = `dm-toast ${type}`;
+  toast.innerHTML = `
+    <span class="material-symbols-outlined dm-toast-icon">${toastIcon(type)}</span>
+    <div>
+      ${title ? `<div class="dm-toast-title">${escapeHtml(title)}</div>` : ""}
+      <div class="dm-toast-message">${escapeHtml(message)}</div>
+    </div>
+    <button class="dm-toast-dismiss" onclick="this.closest('.dm-toast').remove()">
+      <span class="material-symbols-outlined" style="font-size:1rem;">close</span>
+    </button>
+  `;
+  stack.appendChild(toast);
+  setTimeout(() => toast.remove(), type === "error" ? 8000 : 4000);
+}
+
+// ── Refresh state from shell ───────────────────────────────────────
+async function refresh() {
+  if (!api) {
+    store.dockerAvailable = false;
+    store.stateLoaded = true;
+    emitState();
+    return;
+  }
+  store.loading = true;
+  emitState();
+  try {
+    const state = await api.getState();
+    if (isErrorResponse(state)) {
+      showToast("error", state.message, "Docker Manager");
+    } else {
+      store.instances = state.instances ?? [];
+      store.remoteInstances = state.remoteInstances ?? [];
+      store.versions = state.versions ?? [];
+      store.settings = state.settings ?? {};
+      store.operations = state.operations ?? [];
+    }
+    const runtimes = await api.getRuntimes();
+    if (runtimes && runtimes.endpoints) {
+      store.dockerAvailable = runtimes.endpoints.some((e) => e.reachable);
+    }
+  } catch (e) {
+    showToast("error", e?.message ?? "Failed to load state", "Docker Manager");
+  } finally {
+    store.loading = false;
+    store.stateLoaded = true;
+    emitState();
+  }
+}
+
+// ── Subscribe to preload events ────────────────────────────────────
+function initSubscriptions() {
+  if (api?.onStateChange) {
+    api.onStateChange((state) => {
+      if (!isErrorResponse(state)) {
+        store.instances = state.instances ?? store.instances;
+        store.remoteInstances = state.remoteInstances ?? store.remoteInstances;
+        emitState();
+      }
+    });
+  }
+  if (api?.onProgress) {
+    api.onProgress((progress) => {
+      store.progress = progress && typeof progress === "object" ? progress : null;
+      emitState();
+    });
+  }
+}
+
+// ── Navigation ─────────────────────────────────────────────────────
+function switchTab(tab) {
+  store.activeTab = tab;
+  document.querySelectorAll(".dm-tab-content").forEach((el) => {
+    el.classList.toggle("active", el.dataset.tab === tab);
+  });
+  document.querySelectorAll(".dm-nav-item").forEach((el) => {
+    el.classList.toggle("active", el.dataset.tab === tab);
+  });
+}
+
+// ── Action facade ──────────────────────────────────────────────────
+window.dockerManagerActions = {
+  refresh,
+  async createInstance(routerId) {
+    try {
+      const res = await api.createInstance(routerId);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", `Instance created.`, routerId);
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to create instance");
+    }
+  },
+  async startInstance(id) {
+    try {
+      const res = await api.startInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to start");
+    }
+  },
+  async stopInstance(id) {
+    try {
+      const res = await api.stopInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to stop");
+    }
+  },
+  async restartInstance(id) {
+    try {
+      const res = await api.restartInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to restart");
+    }
+  },
+  async deleteInstance(id) {
+    try {
+      const res = await api.deleteInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance deleted.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to delete");
+    }
+  },
+  async openUI(id) {
+    try {
+      const res = await api.openUI(id);
+      if (isErrorResponse(res)) showToast("error", res.message);
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to open UI");
+    }
+  },
+  async installVersion(routerId, tag) {
+    try {
+      const res = await api.installVersion(routerId, tag);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("info", `Installing ${tag}...`, routerId);
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to install");
+    }
+  },
+};
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+  );
+}
+
+// ── Init ───────────────────────────────────────────────────────────
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll("[data-tab]").forEach((el) => {
+    if (el.classList.contains("dm-nav-item")) {
+      el.addEventListener("click", () => switchTab(el.dataset.tab));
+    }
+  });
+  initSubscriptions();
+  refresh();
+});

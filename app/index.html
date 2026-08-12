@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; img-src 'self' data:;" />
+  <title>Router Launcher</title>
+  <link rel="stylesheet" href="a0ui/base.css" />
+  <link rel="stylesheet" href="docker_manager.css" />
+</head>
+<body>
+  <div class="dm-page">
+    <header class="dm-header">
+      <div style="display:flex;align-items:center;gap:0.75rem;">
+        <span class="material-symbols-outlined" style="font-size:1.5rem;color:var(--color-highlight);">router</span>
+        <span style="font-weight:600;font-size:1rem;">Router Launcher</span>
+      </div>
+      <div id="headerRuntime" style="display:flex;align-items:center;gap:0.75rem;">
+        <span class="status status-stopped" id="runtimePill">Checking Docker…</span>
+      </div>
+    </header>
+
+    <div class="dm-layout">
+      <div class="dm-sidebar-host">
+        <nav class="dm-sidebar">
+          <div class="dm-nav-list" id="navList">
+            <button class="dm-nav-item active" data-tab="instances">
+              <span class="material-symbols-outlined dm-nav-icon">deployed_code</span>
+              <span class="dm-nav-label">Instances</span>
+            </button>
+            <button class="dm-nav-item" data-tab="versions">
+              <span class="material-symbols-outlined dm-nav-icon">inventory_2</span>
+              <span class="dm-nav-label">Versions</span>
+            </button>
+            <button class="dm-nav-item" data-tab="remote">
+              <span class="material-symbols-outlined dm-nav-icon">language</span>
+              <span class="dm-nav-label">Remote</span>
+            </button>
+            <button class="dm-nav-item" data-tab="settings">
+              <span class="material-symbols-outlined dm-nav-icon">settings</span>
+              <span class="dm-nav-label">Settings</span>
+            </button>
+          </div>
+        </nav>
+      </div>
+
+      <div class="dm-main">
+        <!-- Instances tab -->
+        <div class="dm-tab-content active" data-tab="instances">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem;">
+            <h1 style="margin:0;font-size:1.1rem;font-weight:600;">Instances</h1>
+            <div style="display:flex;gap:0.5rem;">
+              <button class="button" id="btnAddInstance">
+                <span class="material-symbols-outlined" style="font-size:1rem;">add</span>
+                Create local Instance
+              </button>
+              <button class="button" id="btnAddRemote">
+                <span class="material-symbols-outlined" style="font-size:1rem;">language</span>
+                Add remote
+              </button>
+            </div>
+          </div>
+          <div class="dm-cards-grid" id="instancesGrid"></div>
+        </div>
+
+        <!-- Versions tab -->
+        <div class="dm-tab-content" data-tab="versions">
+          <h1 style="margin:0;font-size:1.1rem;font-weight:600;">Versions</h1>
+          <div id="versionsContent"></div>
+        </div>
+
+        <!-- Remote tab -->
+        <div class="dm-tab-content" data-tab="remote">
+          <h1 style="margin:0;font-size:1.1rem;font-weight:600;">Remote Instances</h1>
+          <div id="remoteContent"></div>
+        </div>
+
+        <!-- Settings tab -->
+        <div class="dm-tab-content" data-tab="settings">
+          <h1 style="margin:0;font-size:1.1rem;font-weight:600;">Settings</h1>
+          <div id="settingsContent"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast stack -->
+  <div class="dm-toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- Dialog backdrop -->
+  <div id="dialogRoot"></div>
+
+  <script src="store.js"></script>
+  <script src="coordinator.js"></script>
+  <script src="components.js"></script>
+</body>
+</html>

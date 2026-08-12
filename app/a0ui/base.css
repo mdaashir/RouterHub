@@ -1,0 +1,42 @@
+/*
+ * Router Launcher — base visual language
+ * Ported from a0-launcher app/a0ui/index.css
+ * Uses the same Rubik font, Material Symbols, color-mix() theming,
+ * and 6px radius max convention.
+ */
+
+@import url("./fonts/material-symbols.css");
+@import url("./fonts/rubik.css");
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --color-background: #0a0c10;
+  --color-panel: #14161c;
+  --color-input: #0d0f14;
+  --color-border: #1e222b;
+  --color-text: #e2e4ea;
+  --color-text-muted: #7c8190;
+  --color-highlight: #4f8cff;
+  --color-primary: #7aa7ff;
+  --color-accent: #e4575c;
+  --color-warning-text: #e5a54b;
+  --color-message-bg: #181c24;
+}
+
+body, html {
+  font-family: "Rubik", Arial, Helvetica, sans-serif;
+  background-color: var(--color-background);
+  color: var(--color-text);
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
