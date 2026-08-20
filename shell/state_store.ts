@@ -45,8 +45,22 @@ export class StateStore {
   private load(): void {
     try {
       const raw = fs.readFileSync(this.file, "utf8");
-      this.data = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("State must be a JSON object");
+      }
+      this.data = parsed as Record<string, unknown>;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        this.data = {};
+        return;
+      }
+      this.logger.error("state load failed", err);
+      try {
+        fs.copyFileSync(this.file, `${this.file}.corrupt-${Date.now()}`);
+      } catch (backupErr) {
+        this.logger.error("state backup failed", backupErr);
+      }
       this.data = {};
     }
   }
@@ -93,6 +107,7 @@ export class StateStore {
   }
 
   clearCredential(key: string): void {
-    this.set(`cred:${key}`, undefined);
+    delete this.data[`cred:${key}`];
+    this.save();
   }
 }

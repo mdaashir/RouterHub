@@ -1,7 +1,9 @@
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, shell, safeStorage } from "electron";
 import * as path from "path";
 import { StateStore } from "./state_store";
+import { ReleasesClient } from "./releases_client";
 import { DockerManager, type ListenerEvent } from "./docker_manager";
+import { toErrorResponse } from "./docker_manager/errors";
 
 // Electron main process. Owns windows, IPC, and the Docker Manager bridge.
 
@@ -67,10 +69,11 @@ function createMainWindow(): void {
     return { action: "deny" as const };
   });
 
-  const root = path.join(__dirname, "..", "..");
-  const appPath = path.join(root, "app", "index.html");
+  const appRoot = path.join(__dirname, "..", "..");
+  const appPath = path.join(appRoot, "app", "index.html");
+  const loadingPath = path.join(appRoot, "shell", "loading.html");
   mainWindow.loadFile(appPath).catch(() => {
-    mainWindow?.loadFile(path.join(root, "shell", "loading.html"));
+    mainWindow?.loadFile(loadingPath);
   });
 
   mainWindow.on("closed", () => {
@@ -80,7 +83,7 @@ function createMainWindow(): void {
 
 // ── IPC validation helpers ────────────────────────────────────────────
 function requireString(value: unknown, name: string): string {
-  if (typeof value !== "string" || value.length === 0) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) {
     throw new Error(`Invalid ${name}`);
   }
   return value;
@@ -103,14 +106,43 @@ function validateTag(tag: unknown): string {
 }
 
 function validateInstanceId(id: unknown): string {
-  return requireString(id, "instance id");
+  const value = requireString(id, "instance id");
+  if (!/^[a-f0-9-]{12,64}$/i.test(value)) {
+    throw new Error("Invalid instance id");
+  }
+  return value;
+}
+
+function validateSettingsPatch(patch: unknown): Record<string, unknown> {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new Error("Invalid settings");
+  }
+  const input = patch as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  if ("retentionCount" in input) {
+    if (!Number.isInteger(input.retentionCount) || (input.retentionCount as number) < 0) {
+      throw new Error("Invalid retention count");
+    }
+    result.retentionCount = input.retentionCount;
+  }
+  return result;
 }
 
 // ── IPC handlers (wired to DockerManager) ─────────────────────────────
-function registerIpc(): void {
-  ipcMain.handle(IPC.APP_INFO, () => getAppInfo());
+function registerHandler(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      return await handler(event, ...args);
+    } catch (err) {
+      throw toErrorResponse(err);
+    }
+  });
+}
 
-  ipcMain.handle(IPC.OPEN_EXTERNAL, (_event, url: unknown) => {
+function registerIpc(): void {
+  registerHandler(IPC.APP_INFO, () => getAppInfo());
+
+  registerHandler(IPC.OPEN_EXTERNAL, (_event, url: unknown) => {
     const u = requireString(url, "url");
     const parsed = new URL(u);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -120,52 +152,52 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle(IPC.GET_STATE, () => dockerManager.getState());
-  ipcMain.handle(IPC.GET_RUNTIMES, () => dockerManager.getRuntimes());
-  ipcMain.handle(IPC.START_RUNTIME, () => dockerManager.startRuntime());
-  ipcMain.handle(IPC.SETUP_RUNTIME, () => dockerManager.setupRuntime());
-  ipcMain.handle(IPC.PICK_RUNTIME, (_event, id: unknown) => dockerManager.pickRuntime(validateInstanceId(id)));
+  registerHandler(IPC.GET_STATE, () => dockerManager.getState());
+  registerHandler(IPC.GET_RUNTIMES, () => dockerManager.getRuntimes());
+  registerHandler(IPC.START_RUNTIME, () => dockerManager.startRuntime());
+  registerHandler(IPC.SETUP_RUNTIME, () => dockerManager.setupRuntime());
+  registerHandler(IPC.PICK_RUNTIME, (_event, id: unknown) => dockerManager.pickRuntime(requireString(id, "runtime id")));
 
-  ipcMain.handle(IPC.GET_RELEASES, (_event, routerId: unknown) =>
+  registerHandler(IPC.GET_RELEASES, (_event, routerId: unknown) =>
     dockerManager.getReleases(validateRouterId(routerId)));
-  ipcMain.handle(IPC.INSTALL_VERSION, (_event, routerId: unknown, tag: unknown) =>
+  registerHandler(IPC.INSTALL_VERSION, (_event, routerId: unknown, tag: unknown) =>
     dockerManager.installVersion(validateRouterId(routerId), validateTag(tag)));
-  ipcMain.handle(IPC.REMOVE_IMAGE, (_event, routerId: unknown, tag: unknown) =>
+  registerHandler(IPC.REMOVE_IMAGE, (_event, routerId: unknown, tag: unknown) =>
     dockerManager.removeImage(validateRouterId(routerId), validateTag(tag)));
 
-  ipcMain.handle(IPC.CREATE_INSTANCE, (_event, routerId: unknown) =>
+  registerHandler(IPC.CREATE_INSTANCE, (_event, routerId: unknown) =>
     dockerManager.createInstance(validateRouterId(routerId)));
-  ipcMain.handle(IPC.START_INSTANCE, (_event, id: unknown) =>
+  registerHandler(IPC.START_INSTANCE, (_event, id: unknown) =>
     dockerManager.startInstance(validateInstanceId(id)));
-  ipcMain.handle(IPC.STOP_INSTANCE, (_event, id: unknown) =>
+  registerHandler(IPC.STOP_INSTANCE, (_event, id: unknown) =>
     dockerManager.stopInstance(validateInstanceId(id)));
-  ipcMain.handle(IPC.RESTART_INSTANCE, (_event, id: unknown) =>
+  registerHandler(IPC.RESTART_INSTANCE, (_event, id: unknown) =>
     dockerManager.restartInstance(validateInstanceId(id)));
-  ipcMain.handle(IPC.DELETE_INSTANCE, (_event, id: unknown) =>
+  registerHandler(IPC.DELETE_INSTANCE, (_event, id: unknown) =>
     dockerManager.deleteInstance(validateInstanceId(id)));
-  ipcMain.handle(IPC.CLONE_INSTANCE, (_event, id: unknown) =>
+  registerHandler(IPC.CLONE_INSTANCE, (_event, id: unknown) =>
     dockerManager.cloneInstance(validateInstanceId(id)));
-  ipcMain.handle(IPC.RENAME_INSTANCE, (_event, id: unknown, name: unknown) =>
+  registerHandler(IPC.RENAME_INSTANCE, (_event, id: unknown, name: unknown) =>
     dockerManager.renameInstance(validateInstanceId(id), requireString(name, "name")));
-  ipcMain.handle(IPC.OPEN_UI, async (_event, id: unknown) => {
+  registerHandler(IPC.OPEN_UI, async (_event, id: unknown) => {
     const inst = await dockerManager.findInstance(validateInstanceId(id));
     if (!inst.uiUrl) throw new Error("No UI URL for instance");
     shell.openExternal(inst.uiUrl);
     return { ok: true, url: inst.uiUrl };
   });
-  ipcMain.handle(IPC.GET_LOGS, (_event, id: unknown) =>
+  registerHandler(IPC.GET_LOGS, (_event, id: unknown) =>
     dockerManager.getInstanceLogs(validateInstanceId(id)));
 
-  ipcMain.handle(IPC.SAVE_REMOTE, (_event, url: unknown, name?: unknown) =>
+  registerHandler(IPC.SAVE_REMOTE, (_event, url: unknown, name?: unknown) =>
     dockerManager.saveRemoteInstance(
       requireString(url, "url"),
       typeof name === "string" ? name : undefined
     ));
-  ipcMain.handle(IPC.DELETE_REMOTE, (_event, id: unknown) =>
+  registerHandler(IPC.DELETE_REMOTE, (_event, id: unknown) =>
     dockerManager.deleteRemoteInstance(validateInstanceId(id)));
 
-  ipcMain.handle(IPC.SET_SETTINGS, (_event, patch: unknown) =>
-    dockerManager.setSettings((patch as Record<string, unknown>) ?? {}));
+  registerHandler(IPC.SET_SETTINGS, (_event, patch: unknown) =>
+    dockerManager.setSettings(validateSettingsPatch(patch)));
 }
 
 // ── App lifecycle ─────────────────────────────────────────────────────
@@ -182,8 +214,8 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
-    const stateStore = new StateStore();
-    dockerManager = new DockerManager({ stateStore });
+    const stateStore = new StateStore({ safeStorage });
+    dockerManager = new DockerManager({ stateStore, releases: new ReleasesClient() });
 
     dockerManager.onEvent((event: ListenerEvent) => {
       if (!mainWindow || mainWindow.isDestroyed()) return;

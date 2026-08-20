@@ -1,4 +1,5 @@
 import https from "https";
+import { isInstallableTag } from "./docker_manager/release_tags";
 
 // GitHub release discovery for router backend versions. Public, no auth needed.
 
@@ -43,7 +44,9 @@ function ghGet(pathname: string, timeoutMs = 15000): Promise<GitHubRelease[]> {
             return;
           }
           try {
-            resolve(JSON.parse(body) as GitHubRelease[]);
+            const parsed: unknown = JSON.parse(body);
+            if (!Array.isArray(parsed)) throw new Error("Invalid GitHub release response");
+            resolve(parsed as GitHubRelease[]);
           } catch (err) {
             reject(err);
           }
@@ -67,11 +70,13 @@ export class ReleasesClient {
     const key = `releases:${repo}`;
     if (!force && this.cache.has(key)) return this.cache.get(key)!;
     const data = await ghGet(`/repos/${repo}/releases?per_page=30`);
-    const releases: ReleaseEntry[] = data.map((r) => ({
-      tag: r.tag_name,
-      name: r.name || r.tag_name,
-      publishedAt: r.published_at || "",
-    }));
+    const releases: ReleaseEntry[] = data
+      .filter((r) => !r.draft && !r.prerelease && typeof r.tag_name === "string" && isInstallableTag(r.tag_name))
+      .map((r) => ({
+        tag: r.tag_name,
+        name: r.name || r.tag_name,
+        publishedAt: r.published_at || "",
+      }));
     this.cache.set(key, releases);
     return releases;
   }

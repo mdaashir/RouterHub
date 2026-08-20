@@ -66,7 +66,7 @@ export const ROUTERS: Record<string, RouterDefinition> = {
       LIVE_WS_PORT: "20132",
       LIVE_WS_HOST: "0.0.0.0",
       LIVE_WS_ALLOWED_ORIGINS: "http://localhost:20128,http://127.0.0.1:20128",
-      REDIS_URL: "redis://redis:6379",
+      REDIS_URL: "redis://omniroute-redis:6379",
       NODE_OPTIONS: "--max-old-space-size=2048",
     },
     generatedEnvKeys: [],

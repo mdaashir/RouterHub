@@ -52,9 +52,10 @@ async function refresh() {
     } else {
       store.instances = state.instances ?? [];
       store.remoteInstances = state.remoteInstances ?? [];
-      store.versions = state.versions ?? [];
+      store.versions = state.versions ?? {};
       store.settings = state.settings ?? {};
       store.operations = state.operations ?? [];
+      store.banner = { type: "", message: "" };
     }
     const runtimes = await api.getRuntimes();
     if (runtimes && runtimes.endpoints) {
@@ -71,17 +72,11 @@ async function refresh() {
 
 // ── Subscribe to preload events ────────────────────────────────────
 function initSubscriptions() {
-  if (api?.onStateChange) {
-    api.onStateChange((state) => {
-      if (!isErrorResponse(state)) {
-        store.instances = state.instances ?? store.instances;
-        store.remoteInstances = state.remoteInstances ?? store.remoteInstances;
-        emitState();
-      }
-    });
+  if (electron?.onStateChanged) {
+    electron.onStateChanged(() => refresh());
   }
-  if (api?.onProgress) {
-    api.onProgress((progress) => {
+  if (electron?.onProgress) {
+    electron.onProgress((progress) => {
       store.progress = progress && typeof progress === "object" ? progress : null;
       emitState();
     });
@@ -91,6 +86,7 @@ function initSubscriptions() {
 // ── Navigation ─────────────────────────────────────────────────────
 function switchTab(tab) {
   store.activeTab = tab;
+  emitState();
   document.querySelectorAll(".dm-tab-content").forEach((el) => {
     el.classList.toggle("active", el.dataset.tab === tab);
   });
@@ -167,7 +163,81 @@ window.dockerManagerActions = {
       showToast("error", e?.message ?? "Failed to install");
     }
   },
+  async removeImage(routerId, tag) {
+    try {
+      const res = await api.removeImage(routerId, tag);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", `Removed ${tag}.`, routerId);
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to remove image");
+    }
+  },
+  async deleteRemoteInstance(id) {
+    try {
+      const res = await api.deleteRemoteInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Remote instance removed.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to remove remote instance");
+    }
+  },
+  async cloneInstance(id) {
+    try {
+      const res = await api.cloneInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance cloned.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to clone instance");
+    }
+  },
+  async renameInstance(id, name) {
+    try {
+      const res = await api.renameInstance(id, name);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance renamed.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to rename instance");
+    }
+  },
+  async showLogs(id) {
+    try {
+      const logs = await api.getInstanceLogs(id);
+      if (isErrorResponse(logs)) { showToast("error", logs.message); return; }
+      window.alert(String(logs || "No logs available."));
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to load logs");
+    }
+  },
 };
+
+async function createLocalInstance() {
+  const routerId = window.prompt("Router ID (9router or omniroute):", "9router");
+  if (!routerId) return;
+  await window.dockerManagerActions.createInstance(routerId.trim().toLowerCase());
+}
+
+async function addRemoteInstance() {
+  const url = window.prompt("Remote router URL:");
+  if (!url) return;
+  const name = window.prompt("Display name (optional):", url);
+  try {
+    const res = await api.saveRemoteInstance(url.trim(), name?.trim() || undefined);
+    if (isErrorResponse(res)) { showToast("error", res.message); return; }
+    showToast("success", "Remote instance added.");
+    await refresh();
+  } catch (e) {
+    showToast("error", e?.message ?? "Failed to add remote instance");
+  }
+}
+
+function renameFromPrompt(id, currentName) {
+  const name = window.prompt("New instance name:", currentName);
+  if (name?.trim()) window.dockerManagerActions.renameInstance(id, name.trim());
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) =>
@@ -183,5 +253,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   initSubscriptions();
+  document.getElementById("btnAddInstance")?.addEventListener("click", createLocalInstance);
+  document.getElementById("btnAddRemote")?.addEventListener("click", addRemoteInstance);
   refresh();
 });

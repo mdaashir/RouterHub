@@ -2,8 +2,10 @@ import crypto from "crypto";
 import { spawn } from "child_process";
 import fs from "fs";
 import * as adapter from "../docker_adapter";
+import { ReleasesClient } from "../releases_client";
 import { ROUTERS, CUSTOM_ROUTER_ID, getRouter } from "./routers";
 import { isInstallableTag, orderReleases } from "./release_tags";
+import { tagsToPrune } from "./retention";
 import { CODES, toErrorResponse, type ErrorResponse } from "./errors";
 
 // Product-level router orchestration. Owns state assembly and the operations
@@ -88,10 +90,12 @@ export class DockerManager {
   private operations = new Map<string, OperationInfo>();
   private opSeq = 0;
   private lastState: DockerManagerState | null = null;
+  private releases: ReleasesClient;
 
-  constructor(opts: { stateStore: StateStoreLike; logger?: Console }) {
+  constructor(opts: { stateStore: StateStoreLike; logger?: Console; releases?: ReleasesClient }) {
     this.stateStore = opts.stateStore;
     this.logger = opts.logger ?? console;
+    this.releases = opts.releases ?? new ReleasesClient(this.logger);
   }
 
   // ── Events ──────────────────────────────────────────────────────────
@@ -286,16 +290,18 @@ export class DockerManager {
     for (const c of containers) {
       const inspect = await adapter.inspectContainer(c.Id);
       if (!inspect) continue;
-      for (const p of router.ports) {
-        const hp = adapter.publishedPort(inspect, p.containerPort);
-        if (hp) used.add(hp);
-      }
+      for (const hp of adapter.publishedPorts(inspect)) used.add(hp);
     }
     const alloc: Record<string, number> = {};
     for (const p of router.ports) {
       let wanted = requested?.[p.name] ?? p.defaultHostPort;
-      if (wanted === 0) wanted = p.defaultHostPort;
+      if (!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535) {
+        throw { code: CODES.INVALID_INPUT, message: `Invalid host port for ${p.name}` };
+      }
       while (used.has(wanted)) wanted += 1;
+      if (wanted > 65535) {
+        throw { code: CODES.INVALID_INPUT, message: `No available host port for ${p.name}` };
+      }
       used.add(wanted);
       alloc[p.name] = wanted;
     }
@@ -312,10 +318,8 @@ export class DockerManager {
     return { releases, tags };
   }
 
-  private releasesClient(): { listReleases(repo: string): Promise<Array<{ tag: string; name: string; publishedAt: string }>> } {
-    // Lazy-require to avoid circular deps; will be injected in main.ts
-    const { ReleasesClient } = require("./releases_client_stub") as { ReleasesClient: new () => { listReleases(repo: string): Promise<Array<{ tag: string; name: string; publishedAt: string }>> } };
-    return new ReleasesClient();
+  private releasesClient(): ReleasesClient {
+    return this.releases;
   }
 
   // ── Install ─────────────────────────────────────────────────────────
@@ -328,6 +332,7 @@ export class DockerManager {
     const { opId } = this.beginOperation("install", `Installing ${router.label} ${tag}`);
     try {
       await adapter.pullImage(imageRef, () => this.updateOperation(opId, { phase: "pull", indeterminate: true }));
+      await this.pruneImages(routerId);
       await this.refreshState();
       this.finishOperation(opId);
       return { opId };
@@ -338,9 +343,42 @@ export class DockerManager {
     }
   }
 
+  private async pruneImages(routerId: string): Promise<void> {
+    const router = getRouter(routerId);
+    if (!router) return;
+    const configured = this.stateStore.get("settings");
+    const retentionCount = configured && typeof configured === "object"
+      ? (configured as Record<string, unknown>).retentionCount
+      : undefined;
+    const count = typeof retentionCount === "number" && Number.isInteger(retentionCount) && retentionCount >= 0
+      ? retentionCount
+      : 2;
+    const images = await adapter.listImages(router.imageRepo);
+    const tags = images.flatMap((image) =>
+      image.repoTags
+        .filter((ref) => ref.startsWith(`${router.imageRepo}:`))
+        .map((ref) => ref.slice(router.imageRepo.length + 1))
+    );
+    const protectedTags = new Set(
+      (this.lastState?.instances ?? [])
+        .filter((instance) => instance.routerId === routerId && instance.imageTag)
+        .map((instance) => instance.imageTag as string)
+    );
+    const pruneTags = tagsToPrune(tags.map((releaseTag) => ({ releaseTag })), count);
+    for (const image of images) {
+      const imageTags = image.repoTags
+        .filter((ref) => ref.startsWith(`${router.imageRepo}:`))
+        .map((ref) => ref.slice(router.imageRepo.length + 1));
+      if (imageTags.some((tag) => pruneTags.includes(tag)) && !imageTags.some((tag) => protectedTags.has(tag))) {
+        await adapter.removeImage(image.id);
+      }
+    }
+  }
+
   async removeImage(routerId: string, tag: string): Promise<{ ok: true }> {
     const router = getRouter(routerId);
     if (!router) throw { code: CODES.INVALID_INPUT, message: "Unknown router" };
+    if (!isInstallableTag(tag)) throw { code: CODES.INVALID_IMAGE, message: "Unsafe tag" };
     const images = await adapter.listImages(router.imageRepo);
     const target = images.find((img) => img.repoTags.includes(`${router.imageRepo}:${tag}`));
     if (!target) throw { code: CODES.DOCKER_NOT_FOUND, message: "Image not installed" };
@@ -378,20 +416,23 @@ export class DockerManager {
       if (!env[key]) env[key] = randomSecret();
     }
 
-    // OmniRoute needs Redis
-    if (router.needsRedis && router.redisImage) {
+    const needsRedis = Boolean(router.needsRedis && router.redisImage);
+    if (needsRedis) {
+      await adapter.createNetwork(NETWORK_NAME).catch(() => {});
       const redisName = "omniroute-redis";
-      try {
-        await adapter.inspectContainer(redisName);
-      } catch {
+      const redis = await adapter.inspectContainer(redisName);
+      if (!redis) {
         await adapter.createContainer({
           name: redisName,
-          image: router.redisImage,
+          image: router.redisImage!,
           labels: { [MANAGED_LABELS.role]: "redis" },
-          ports: [{ containerPort: 6379, hostPort: 6379 }],
           volumes: [{ name: "omniroute-redis-data", containerPath: "/data" }],
         });
+        await adapter.connectToNetwork(redisName, NETWORK_NAME);
         await adapter.startContainer(redisName);
+      } else {
+        await adapter.connectToNetwork(redis.Id, NETWORK_NAME);
+        if (redis.State?.Running !== true) await adapter.startContainer(redisName);
       }
     }
 
