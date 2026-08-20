@@ -128,6 +128,29 @@ function validateSettingsPatch(patch: unknown): Record<string, unknown> {
   return result;
 }
 
+function validateCreateOptions(options: unknown): { name?: string; tag?: string; ports?: Record<string, number> } {
+  if (options === undefined) return {};
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw new Error("Invalid instance options");
+  }
+  const input = options as Record<string, unknown>;
+  const result: { name?: string; tag?: string; ports?: Record<string, number> } = {};
+  if (input.name !== undefined) result.name = requireString(input.name, "instance name");
+  if (input.tag !== undefined) result.tag = validateTag(input.tag);
+  if (input.ports !== undefined) {
+    if (!input.ports || typeof input.ports !== "object" || Array.isArray(input.ports)) {
+      throw new Error("Invalid ports");
+    }
+    const ports: Record<string, number> = {};
+    for (const [name, value] of Object.entries(input.ports as Record<string, unknown>)) {
+      if (!Number.isInteger(value)) throw new Error(`Invalid port for ${name}`);
+      ports[name] = value as number;
+    }
+    result.ports = ports;
+  }
+  return result;
+}
+
 // ── IPC handlers (wired to DockerManager) ─────────────────────────────
 function registerHandler(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
   ipcMain.handle(channel, async (event, ...args) => {
@@ -165,8 +188,8 @@ function registerIpc(): void {
   registerHandler(IPC.REMOVE_IMAGE, (_event, routerId: unknown, tag: unknown) =>
     dockerManager.removeImage(validateRouterId(routerId), validateTag(tag)));
 
-  registerHandler(IPC.CREATE_INSTANCE, (_event, routerId: unknown) =>
-    dockerManager.createInstance(validateRouterId(routerId)));
+  registerHandler(IPC.CREATE_INSTANCE, (_event, routerId: unknown, options: unknown) =>
+    dockerManager.createInstance(validateRouterId(routerId), validateCreateOptions(options)));
   registerHandler(IPC.START_INSTANCE, (_event, id: unknown) =>
     dockerManager.startInstance(validateInstanceId(id)));
   registerHandler(IPC.STOP_INSTANCE, (_event, id: unknown) =>

@@ -46,6 +46,11 @@ test("tagsToPrune preserves channels and keeps newest releases", () => {
   );
 });
 
+test("tagsToPrune rejects invalid retention counts", () => {
+  assert.throws(() => tagsToPrune([{ releaseTag: "v1.0.0" }], -1), /non-negative integer/);
+  assert.throws(() => tagsToPrune([{ releaseTag: "v1.0.0" }], 1.5), /non-negative integer/);
+});
+
 test("StateStore preserves corrupt state for recovery", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-launcher-test-"));
   const file = path.join(dir, "state.json");

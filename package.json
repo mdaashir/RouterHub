@@ -12,7 +12,8 @@
     "make:mac": "tsc && electron-forge make --platform darwin",
     "make:linux": "tsc && electron-forge make --platform linux",
     "check": "tsc --noEmit",
-    "test": "node --test out/shell/pure.test.js"
+    "test": "node --test out/shell/pure.test.js",
+    "verify:package": "node scripts/verify-package.js"
   },
   "author": "mdaashir",
   "license": "MIT",

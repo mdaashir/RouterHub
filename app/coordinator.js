@@ -214,29 +214,65 @@ window.dockerManagerActions = {
   },
 };
 
-async function createLocalInstance() {
-  const routerId = window.prompt("Router ID (9router or omniroute):", "9router");
-  if (!routerId) return;
-  await window.dockerManagerActions.createInstance(routerId.trim().toLowerCase());
+function showDialog(title, fields, onSubmit) {
+  const root = document.getElementById("dialogRoot");
+  if (!root) return;
+  root.innerHTML = `
+    <div class="dm-dialog-backdrop">
+      <form class="dm-dialog" id="dmDialogForm">
+        <h2>${escapeHtml(title)}</h2>
+        ${fields.map((field) => `<label class="dm-field-label">${escapeHtml(field.label)}${field.type === "select"
+          ? `<select class="dm-text-input" name="${escapeHtml(field.name)}">${field.options.map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`).join("")}</select>`
+          : `<input class="dm-text-input" name="${escapeHtml(field.name)}" type="${escapeHtml(field.type ?? "text")}" value="${escapeHtml(field.value ?? "")}" required />`}</label>`).join("")}
+        <div class="dm-dialog-actions"><button type="button" class="button" id="dmDialogCancel">Cancel</button><button type="submit" class="button confirm">Continue</button></div>
+      </form>
+    </div>`;
+  const form = document.getElementById("dmDialogForm");
+  document.getElementById("dmDialogCancel")?.addEventListener("click", () => { root.innerHTML = ""; });
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form).entries());
+    root.innerHTML = "";
+    await onSubmit(values);
+  });
 }
 
-async function addRemoteInstance() {
-  const url = window.prompt("Remote router URL:");
-  if (!url) return;
-  const name = window.prompt("Display name (optional):", url);
-  try {
-    const res = await api.saveRemoteInstance(url.trim(), name?.trim() || undefined);
-    if (isErrorResponse(res)) { showToast("error", res.message); return; }
-    showToast("success", "Remote instance added.");
-    await refresh();
-  } catch (e) {
-    showToast("error", e?.message ?? "Failed to add remote instance");
-  }
+function createLocalInstance() {
+  showDialog("Create local instance", [
+    { name: "routerId", label: "Router", type: "select", options: [{ value: "9router", label: "9router" }, { value: "omniroute", label: "OmniRoute" }] },
+    { name: "name", label: "Name", value: "" },
+  ], async (values) => {
+    try {
+      const res = await api.createInstance(values.routerId, { name: values.name || undefined });
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance created.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to create instance");
+    }
+  });
+}
+
+function addRemoteInstance() {
+  showDialog("Add remote instance", [
+    { name: "url", label: "URL", type: "url" },
+    { name: "name", label: "Display name" },
+  ], async (values) => {
+    try {
+      const res = await api.saveRemoteInstance(values.url.trim(), values.name.trim() || undefined);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Remote instance added.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to add remote instance");
+    }
+  });
 }
 
 function renameFromPrompt(id, currentName) {
-  const name = window.prompt("New instance name:", currentName);
-  if (name?.trim()) window.dockerManagerActions.renameInstance(id, name.trim());
+  showDialog("Rename instance", [{ name: "name", label: "Name", value: currentName }], async (values) => {
+    if (values.name?.trim()) await window.dockerManagerActions.renameInstance(id, values.name.trim());
+  });
 }
 
 function escapeHtml(s) {

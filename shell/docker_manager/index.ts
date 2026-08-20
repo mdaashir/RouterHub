@@ -142,6 +142,23 @@ export class DockerManager {
     this.emit("stateChanged");
   }
 
+  private async runOperation<T>(
+    kind: string,
+    headline: string,
+    work: (update: (patch: Partial<OperationInfo>) => void) => Promise<T>
+  ): Promise<T> {
+    const { opId, update } = this.beginOperation(kind, headline);
+    try {
+      const result = await work(update);
+      this.finishOperation(opId);
+      return result;
+    } catch (err) {
+      const response = toErrorResponse(err);
+      this.finishOperation(opId, response);
+      throw response;
+    }
+  }
+
   // ── Runtime ─────────────────────────────────────────────────────────
 
   async getRuntimes(): Promise<{ endpoints: Array<{ id: string; label: string; reachable: boolean; kind: string }>; preferred: string; distinctDaemons: number }> {
@@ -439,13 +456,14 @@ export class DockerManager {
     await adapter.createNetwork(NETWORK_NAME).catch(() => {});
 
     const { opId } = this.beginOperation("create", `Creating ${router.label} instance`);
+    let containerId: string | null = null;
     try {
       this.updateOperation(opId, { phase: "pull", indeterminate: true });
       await adapter.pullImage(`${router.imageRepo}:${tag}`);
       this.updateOperation(opId, { phase: "create" });
       const volumes = router.volumes.map((v) => ({ name: `${instanceId}-${v.name}`, containerPath: v.containerPath }));
       const ports = router.ports.map((p) => ({ containerPort: p.containerPort, hostPort: hostPorts[p.name]! }));
-      const containerId = await adapter.createContainer({ name: containerName, image: `${router.imageRepo}:${tag}`, env, labels, ports, volumes });
+      containerId = await adapter.createContainer({ name: containerName, image: `${router.imageRepo}:${tag}`, env, labels, ports, volumes });
       if (router.needsRedis) {
         await adapter.connectToNetwork(containerId, NETWORK_NAME);
       }
@@ -455,6 +473,11 @@ export class DockerManager {
       this.finishOperation(opId);
       return { opId, instanceId, containerId, hostPorts };
     } catch (err) {
+      if (containerId) {
+        await adapter.removeContainer(containerId, true).catch((rollbackErr) =>
+          this.logger.error("create rollback failed", rollbackErr)
+        );
+      }
       const response = toErrorResponse(err);
       this.finishOperation(opId, response);
       throw response;
@@ -463,23 +486,32 @@ export class DockerManager {
 
   async startInstance(id: string): Promise<{ ok: true }> {
     const inst = await this.findInstance(id);
-    await adapter.startContainer(inst.containerId);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("start", `Starting ${inst.name}`, async (update) => {
+      update({ phase: "start" });
+      await adapter.startContainer(inst.containerId);
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async stopInstance(id: string): Promise<{ ok: true }> {
     const inst = await this.findInstance(id);
-    await adapter.stopContainer(inst.containerId);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("stop", `Stopping ${inst.name}`, async (update) => {
+      update({ phase: "stop" });
+      await adapter.stopContainer(inst.containerId);
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async restartInstance(id: string): Promise<{ ok: true }> {
     const inst = await this.findInstance(id);
-    await adapter.restartContainer(inst.containerId);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("restart", `Restarting ${inst.name}`, async (update) => {
+      update({ phase: "restart" });
+      await adapter.restartContainer(inst.containerId);
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async deleteInstance(id: string, deleteStorage = false): Promise<{ opId: string }> {
@@ -520,9 +552,12 @@ export class DockerManager {
       throw { code: CODES.INVALID_INPUT, message: "Instance name must be 1-80 characters" };
     }
     const inst = await this.findInstance(id);
-    await adapter.renameContainer(inst.containerId, name);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("rename", `Renaming ${inst.name}`, async (update) => {
+      update({ phase: "rename" });
+      await adapter.renameContainer(inst.containerId, name.trim());
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async findInstance(id: string): Promise<InstanceInfo> {
