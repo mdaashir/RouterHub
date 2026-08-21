@@ -38,7 +38,7 @@ const IPC = {
 
 function getAppInfo() {
   return {
-    name: "Router Launcher",
+    name: "RouterHub",
     version: app.getVersion(),
     platform: process.platform,
     isDev: !app.isPackaged,
@@ -51,7 +51,7 @@ function createMainWindow(): void {
     height: 780,
     minWidth: 860,
     minHeight: 600,
-    title: "Router Launcher",
+    title: "RouterHub",
     backgroundColor: "#0a0c10",
     autoHideMenuBar: true,
     webPreferences: {

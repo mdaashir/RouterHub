@@ -28,7 +28,7 @@ function ghGet(pathname: string, timeoutMs = 15000): Promise<GitHubRelease[]> {
         method: "GET",
         headers: {
           Accept: "application/vnd.github+json",
-          "User-Agent": "router-launcher",
+          "User-Agent": "routerhub",
         },
         timeout: timeoutMs,
       },

@@ -5,19 +5,19 @@ import path from "path";
 // non-sensitive data; credentials go through safeStorage (DPAPI on Windows).
 
 function resolveUserDataPath(): string {
-  if (process.env.ROUTER_LAUNCHER_USER_DATA) {
-    return process.env.ROUTER_LAUNCHER_USER_DATA;
+  if (process.env.ROUTER_HUB_USER_DATA) {
+    return process.env.ROUTER_HUB_USER_DATA;
   }
   if (process.platform === "win32") {
     const base = process.env.APPDATA;
-    if (base) return path.join(base, "router-launcher");
+    if (base) return path.join(base, "routerhub");
   } else if (process.platform === "darwin") {
     const home = process.env.HOME;
-    if (home) return path.join(home, "Library", "Application Support", "router-launcher");
+    if (home) return path.join(home, "Library", "Application Support", "routerhub");
   }
   const home = process.env.HOME ?? process.env.USERPROFILE;
-  if (home) return path.join(home, ".router-launcher");
-  return path.join(process.cwd(), ".router-launcher");
+  if (home) return path.join(home, ".routerhub");
+  return path.join(process.cwd(), ".routerhub");
 }
 
 export interface SafeStorageLike {

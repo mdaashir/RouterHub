@@ -1,4 +1,4 @@
-# Router Launcher
+# RouterHub
 
 Electron desktop launcher for managing Docker-based **9router** and **OmniRoute** instances.
 
@@ -37,16 +37,16 @@ The renderer is kept in `app/` and is included in packaged builds. The Electron 
 - Install and remove validated router image tags.
 - Save and remove remote router URLs.
 - Configure the number of semver-tagged images retained after installation.
-- OmniRoute instances share a managed Redis dependency on the `router-launcher` Docker network.
+- OmniRoute instances share a managed Redis dependency on the legacy-compatible `router-launcher` Docker network.
 
-The launcher allocates non-conflicting host ports for managed containers. Redis is available to OmniRoute through the Docker network and is not published to the host.
+The launcher allocates non-conflicting host ports for managed containers. Redis is available to OmniRoute through the Docker network and is not published to the host. Existing Docker resources keep the `router-launcher` network and label identifiers for compatibility.
 
 ## Persistent state
 
-Launcher settings and remote instances are stored under the platform application-data directory:
+RouterHub settings and remote instances are stored under the platform application-data directory:
 
-- Windows: `%APPDATA%/router-launcher/state.json`
-- macOS: `~/Library/Application Support/router-launcher/state.json`
-- Linux: `~/.router-launcher/state.json`
+- Windows: `%APPDATA%/routerhub/state.json`
+- macOS: `~/Library/Application Support/routerhub/state.json`
+- Linux: `~/.routerhub/state.json`
 
 Electron `safeStorage` is used for credentials when available. If the state file is corrupt, the launcher preserves a timestamped `.corrupt-*` copy before starting with empty state.

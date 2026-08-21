@@ -9,7 +9,7 @@ const roots = [
 const packageDirs = roots.flatMap((root) => {
   if (!fs.existsSync(root)) return [];
   return fs.readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith("router-launcher-"))
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("routerhub-"))
     .map((entry) => path.join(root, entry.name));
 });
 
