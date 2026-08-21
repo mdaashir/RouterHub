@@ -52,7 +52,7 @@ test("tagsToPrune rejects invalid retention counts", () => {
 });
 
 test("StateStore preserves corrupt state for recovery", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-launcher-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "routerhub-test-"));
   const file = path.join(dir, "state.json");
   fs.writeFileSync(file, "not-json");
   const store = new StateStore({ userDataPath: dir, logger: { error() {} } as Console });

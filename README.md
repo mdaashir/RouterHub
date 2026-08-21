@@ -37,9 +37,9 @@ The renderer is kept in `app/` and is included in packaged builds. The Electron 
 - Install and remove validated router image tags.
 - Save and remove remote router URLs.
 - Configure the number of semver-tagged images retained after installation.
-- OmniRoute instances share a managed Redis dependency on the legacy-compatible `router-launcher` Docker network.
+- OmniRoute instances share a managed Redis dependency on the `routerhub` Docker network.
 
-The launcher allocates non-conflicting host ports for managed containers. Redis is available to OmniRoute through the Docker network and is not published to the host. Existing Docker resources keep the `router-launcher` network and label identifiers for compatibility.
+RouterHub allocates non-conflicting host ports for managed containers. Redis is available to OmniRoute through the `routerhub` Docker network and is not published to the host.
 
 ## Persistent state
 
