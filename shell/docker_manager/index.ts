@@ -5,6 +5,7 @@ import * as adapter from "../docker_adapter";
 import { ROUTERS, CUSTOM_ROUTER_ID, getRouter } from "./routers";
 import { isInstallableTag, orderReleases } from "./release_tags";
 import { CODES, toErrorResponse, type ErrorResponse } from "./errors";
+import { ReleasesClient } from "../releases_client";
 
 // Product-level router orchestration. Owns state assembly and the operations
 // that mutate Docker. All Docker mechanics stay in docker_adapter.
@@ -84,14 +85,16 @@ export type ListenerFn = (event: ListenerEvent) => void;
 export class DockerManager {
   private stateStore: StateStoreLike;
   private logger: Console;
+  private releaseClient: ReleasesClient;
   private listeners = new Set<ListenerFn>();
   private operations = new Map<string, OperationInfo>();
   private opSeq = 0;
   private lastState: DockerManagerState | null = null;
 
-  constructor(opts: { stateStore: StateStoreLike; logger?: Console }) {
+  constructor(opts: { stateStore: StateStoreLike; logger?: Console; releaseClient?: ReleasesClient }) {
     this.stateStore = opts.stateStore;
     this.logger = opts.logger ?? console;
+    this.releaseClient = opts.releaseClient ?? new ReleasesClient(this.logger);
   }
 
   // ── Events ──────────────────────────────────────────────────────────
@@ -282,13 +285,10 @@ export class DockerManager {
     const router = getRouter(routerId);
     if (!router) throw { code: CODES.INVALID_INPUT, message: "Unknown router" };
     const used = new Set<number>();
-    const containers = await adapter.listContainers({ [MANAGED_LABELS.role]: "router" });
+    const containers = await adapter.listContainers();
     for (const c of containers) {
-      const inspect = await adapter.inspectContainer(c.Id);
-      if (!inspect) continue;
-      for (const p of router.ports) {
-        const hp = adapter.publishedPort(inspect, p.containerPort);
-        if (hp) used.add(hp);
+      for (const port of c.Ports) {
+        if (port.PublicPort) used.add(port.PublicPort);
       }
     }
     const alloc: Record<string, number> = {};
@@ -307,15 +307,9 @@ export class DockerManager {
   async getReleases(routerId: string): Promise<{ releases: unknown[]; tags: string[] }> {
     const router = getRouter(routerId);
     if (!router) throw { code: CODES.INVALID_INPUT, message: "Unknown router" };
-    const releases = await this.releasesClient().listReleases(router.releaseRepo);
+    const releases = await this.releaseClient.listReleases(router.releaseRepo);
     const tags = orderReleases(releases.map((r) => r.tag));
     return { releases, tags };
-  }
-
-  private releasesClient(): { listReleases(repo: string): Promise<Array<{ tag: string; name: string; publishedAt: string }>> } {
-    // Lazy-require to avoid circular deps; will be injected in main.ts
-    const { ReleasesClient } = require("./releases_client_stub") as { ReleasesClient: new () => { listReleases(repo: string): Promise<Array<{ tag: string; name: string; publishedAt: string }>> } };
-    return new ReleasesClient();
   }
 
   // ── Install ─────────────────────────────────────────────────────────
@@ -378,24 +372,28 @@ export class DockerManager {
       if (!env[key]) env[key] = randomSecret();
     }
 
-    // OmniRoute needs Redis
+    await adapter.createNetwork(NETWORK_NAME).catch(() => {});
+
     if (router.needsRedis && router.redisImage) {
-      const redisName = "omniroute-redis";
-      try {
-        await adapter.inspectContainer(redisName);
-      } catch {
+      const redisName = `omniroute-redis-${instanceId.slice(0, 8)}`;
+      const redis = await adapter.inspectContainer(redisName);
+      if (!redis) {
+        await adapter.pullImage(router.redisImage);
         await adapter.createContainer({
           name: redisName,
           image: router.redisImage,
-          labels: { [MANAGED_LABELS.role]: "redis" },
-          ports: [{ containerPort: 6379, hostPort: 6379 }],
-          volumes: [{ name: "omniroute-redis-data", containerPath: "/data" }],
+          labels: {
+            [MANAGED_LABELS.role]: "redis",
+            [MANAGED_LABELS.router]: routerId,
+            [MANAGED_LABELS.instance]: instanceId,
+          },
+          volumes: [{ name: `${instanceId}-redis-data`, containerPath: "/data" }],
         });
+        await adapter.connectToNetwork(redisName, NETWORK_NAME);
         await adapter.startContainer(redisName);
       }
+      env.REDIS_URL = `redis://${redisName}:6379`;
     }
-
-    await adapter.createNetwork(NETWORK_NAME).catch(() => {});
 
     const { opId } = this.beginOperation("create", `Creating ${router.label} instance`);
     try {

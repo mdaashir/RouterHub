@@ -93,6 +93,7 @@ export class StateStore {
   }
 
   clearCredential(key: string): void {
-    this.set(`cred:${key}`, undefined);
+    delete this.data[`cred:${key}`];
+    this.save();
   }
 }

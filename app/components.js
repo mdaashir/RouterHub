@@ -70,7 +70,7 @@ function renderVersions(state) {
           <div class="item-meta">${escapeHtml(v.id?.slice(0, 12) ?? "")}</div>
         </div>
         <div class="item-actions">
-          <button class="button button-small cancel" onclick="dockerManagerActions.installVersion('${escapeHtml(routerId)}', '${escapeHtml(v.tag)}')">Remove</button>
+           <button class="button button-small cancel" onclick="dockerManagerActions.removeImage('${escapeHtml(routerId)}', '${escapeHtml(v.tag)}')">Remove</button>
         </div>
       </div>
     `).join("");
@@ -117,7 +117,7 @@ function renderSettings(state) {
 
 function saveSettings() {
   const retentionCount = parseInt(document.getElementById("settingRetention")?.value ?? "2", 10);
-  api?.setSettings?.({ retentionCount });
+  window.dockerManagerActions?.setSettings?.({ retentionCount });
 }
 
 // ── Runtime pill ───────────────────────────────────────────────────

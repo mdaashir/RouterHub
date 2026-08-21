@@ -7,7 +7,7 @@ const dockerManagerStore = {
   dockerAvailable: false,
   instances: [],
   remoteInstances: [],
-  versions: [],
+  versions: {},
   operations: [],
   settings: {},
   runtime: null,
@@ -23,7 +23,9 @@ function snapshot() {
     dockerAvailable: dockerManagerStore.dockerAvailable,
     instances: [...dockerManagerStore.instances],
     remoteInstances: [...dockerManagerStore.remoteInstances],
-    versions: [...dockerManagerStore.versions],
+    versions: Object.fromEntries(
+    Object.entries(dockerManagerStore.versions).map(([routerId, versions]) => [routerId, [...versions]])
+  ),
     operations: [...dockerManagerStore.operations],
     settings: { ...dockerManagerStore.settings },
     runtime: dockerManagerStore.runtime,

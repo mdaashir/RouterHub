@@ -71,17 +71,11 @@ async function refresh() {
 
 // ── Subscribe to preload events ────────────────────────────────────
 function initSubscriptions() {
-  if (api?.onStateChange) {
-    api.onStateChange((state) => {
-      if (!isErrorResponse(state)) {
-        store.instances = state.instances ?? store.instances;
-        store.remoteInstances = state.remoteInstances ?? store.remoteInstances;
-        emitState();
-      }
-    });
+  if (electron?.onStateChanged) {
+    electron.onStateChanged(() => refresh());
   }
-  if (api?.onProgress) {
-    api.onProgress((progress) => {
+  if (electron?.onProgress) {
+    electron.onProgress((progress) => {
       store.progress = progress && typeof progress === "object" ? progress : null;
       emitState();
     });
@@ -102,9 +96,9 @@ function switchTab(tab) {
 // ── Action facade ──────────────────────────────────────────────────
 window.dockerManagerActions = {
   refresh,
-  async createInstance(routerId) {
+  async createInstance(routerId, options = {}) {
     try {
-      const res = await api.createInstance(routerId);
+      const res = await api.createInstance(routerId, options);
       if (isErrorResponse(res)) { showToast("error", res.message); return; }
       showToast("success", `Instance created.`, routerId);
       await refresh();
@@ -167,6 +161,57 @@ window.dockerManagerActions = {
       showToast("error", e?.message ?? "Failed to install");
     }
   },
+  async removeImage(routerId, tag) {
+    try {
+      const res = await api.removeImage(routerId, tag);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", `Removed ${tag}.`, routerId);
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to remove image");
+    }
+  },
+  async deleteRemoteInstance(id) {
+    try {
+      const res = await api.deleteRemoteInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to remove remote instance");
+    }
+  },
+  async saveRemoteInstance(url, name) {
+    try {
+      const res = await api.saveRemoteInstance(url, name);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Remote instance saved.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to save remote instance");
+    }
+  },
+  async setSettings(patch) {
+    try {
+      const res = await api.setSettings(patch);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Settings saved.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to save settings");
+    }
+  },
+  async showCreateDialog() {
+    const routerId = window.prompt("Router ID (9router or omniroute)", "9router");
+    if (!routerId) return;
+    const name = window.prompt("Instance name (optional)", "");
+    await this.createInstance(routerId.trim(), name ? { name: name.trim() } : {});
+  },
+  async showRemoteDialog() {
+    const url = window.prompt("Remote router URL");
+    if (!url) return;
+    const name = window.prompt("Display name (optional)", "");
+    await this.saveRemoteInstance(url.trim(), name?.trim() || undefined);
+  },
 };
 
 function escapeHtml(s) {
@@ -183,5 +228,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   initSubscriptions();
+  document.getElementById("btnAddInstance")?.addEventListener("click", () => window.dockerManagerActions.showCreateDialog());
+  document.getElementById("btnAddRemote")?.addEventListener("click", () => window.dockerManagerActions.showRemoteDialog());
   refresh();
 });

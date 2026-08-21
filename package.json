@@ -12,7 +12,7 @@
     "make:mac": "tsc && electron-forge make --platform darwin",
     "make:linux": "tsc && electron-forge make --platform linux",
     "check": "tsc --noEmit",
-    "test": "node --test out/shell/**/*.test.js"
+    "test": "npm run build && node --test out/shell/**/*.test.js"
   },
   "author": "mdaashir",
   "license": "MIT",

@@ -133,8 +133,13 @@ function registerIpc(): void {
   ipcMain.handle(IPC.REMOVE_IMAGE, (_event, routerId: unknown, tag: unknown) =>
     dockerManager.removeImage(validateRouterId(routerId), validateTag(tag)));
 
-  ipcMain.handle(IPC.CREATE_INSTANCE, (_event, routerId: unknown) =>
-    dockerManager.createInstance(validateRouterId(routerId)));
+  ipcMain.handle(IPC.CREATE_INSTANCE, (_event, routerId: unknown, opts?: unknown) => {
+    const options = opts === undefined ? {} : opts;
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error("Invalid instance options");
+    }
+    return dockerManager.createInstance(validateRouterId(routerId), options as { name?: string; tag?: string; ports?: Record<string, number> });
+  });
   ipcMain.handle(IPC.START_INSTANCE, (_event, id: unknown) =>
     dockerManager.startInstance(validateInstanceId(id)));
   ipcMain.handle(IPC.STOP_INSTANCE, (_event, id: unknown) =>
@@ -164,8 +169,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.DELETE_REMOTE, (_event, id: unknown) =>
     dockerManager.deleteRemoteInstance(validateInstanceId(id)));
 
-  ipcMain.handle(IPC.SET_SETTINGS, (_event, patch: unknown) =>
-    dockerManager.setSettings((patch as Record<string, unknown>) ?? {}));
+  ipcMain.handle(IPC.SET_SETTINGS, (_event, patch: unknown) => {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new Error("Invalid settings patch");
+    }
+    return dockerManager.setSettings(patch as Record<string, unknown>);
+  });
 }
 
 // ── App lifecycle ─────────────────────────────────────────────────────

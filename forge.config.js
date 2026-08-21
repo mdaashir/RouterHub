@@ -7,7 +7,6 @@ module.exports = {
       /^\/\.github$/,
       /^\/docs$/,
       /^\/scripts$/,
-      /^\/app\/$/,
       /^\/packaging\/$/,
       /^\/shell\/.+\.ts$/,
       /^\/out\/shell\/.+\.test\.js$/,
