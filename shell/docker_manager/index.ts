@@ -10,12 +10,12 @@ import { CODES, toErrorResponse, type ErrorResponse } from "./errors";
 // that mutate Docker. All Docker mechanics stay in docker_adapter.
 
 const MANAGED_LABELS = {
-  role: "router.launcher.role",
-  router: "router.launcher.router",
-  instance: "router.launcher.id",
+  role: "roterhub.role",
+  router: "roterhub.router",
+  instance: "roterhub.id",
 } as const;
 
-const NETWORK_NAME = "router-launcher";
+const NETWORK_NAME = "roterhub";
 
 function randomSecret(): string {
   return crypto.randomBytes(32).toString("hex");

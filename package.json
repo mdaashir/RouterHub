@@ -1,5 +1,5 @@
 {
-  "name": "router-launcher",
+  "name": "roterhub",
   "version": "0.1.0",
   "description": "Desktop launcher for containerized 9router and OmniRoute instances",
   "main": "out/shell/main.js",
