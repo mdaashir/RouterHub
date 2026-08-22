@@ -52,9 +52,10 @@ async function refresh() {
     } else {
       store.instances = state.instances ?? [];
       store.remoteInstances = state.remoteInstances ?? [];
-      store.versions = state.versions ?? [];
+      store.versions = state.versions ?? {};
       store.settings = state.settings ?? {};
       store.operations = state.operations ?? [];
+      store.banner = { type: "", message: "" };
     }
     const runtimes = await api.getRuntimes();
     if (runtimes && runtimes.endpoints) {
@@ -71,17 +72,11 @@ async function refresh() {
 
 // ── Subscribe to preload events ────────────────────────────────────
 function initSubscriptions() {
-  if (api?.onStateChange) {
-    api.onStateChange((state) => {
-      if (!isErrorResponse(state)) {
-        store.instances = state.instances ?? store.instances;
-        store.remoteInstances = state.remoteInstances ?? store.remoteInstances;
-        emitState();
-      }
-    });
+  if (electron?.onStateChanged) {
+    electron.onStateChanged(() => refresh());
   }
-  if (api?.onProgress) {
-    api.onProgress((progress) => {
+  if (electron?.onProgress) {
+    electron.onProgress((progress) => {
       store.progress = progress && typeof progress === "object" ? progress : null;
       emitState();
     });
@@ -91,6 +86,7 @@ function initSubscriptions() {
 // ── Navigation ─────────────────────────────────────────────────────
 function switchTab(tab) {
   store.activeTab = tab;
+  emitState();
   document.querySelectorAll(".dm-tab-content").forEach((el) => {
     el.classList.toggle("active", el.dataset.tab === tab);
   });
@@ -167,7 +163,117 @@ window.dockerManagerActions = {
       showToast("error", e?.message ?? "Failed to install");
     }
   },
+  async removeImage(routerId, tag) {
+    try {
+      const res = await api.removeImage(routerId, tag);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", `Removed ${tag}.`, routerId);
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to remove image");
+    }
+  },
+  async deleteRemoteInstance(id) {
+    try {
+      const res = await api.deleteRemoteInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Remote instance removed.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to remove remote instance");
+    }
+  },
+  async cloneInstance(id) {
+    try {
+      const res = await api.cloneInstance(id);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance cloned.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to clone instance");
+    }
+  },
+  async renameInstance(id, name) {
+    try {
+      const res = await api.renameInstance(id, name);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance renamed.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to rename instance");
+    }
+  },
+  async showLogs(id) {
+    try {
+      const logs = await api.getInstanceLogs(id);
+      if (isErrorResponse(logs)) { showToast("error", logs.message); return; }
+      window.alert(String(logs || "No logs available."));
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to load logs");
+    }
+  },
 };
+
+function showDialog(title, fields, onSubmit) {
+  const root = document.getElementById("dialogRoot");
+  if (!root) return;
+  root.innerHTML = `
+    <div class="dm-dialog-backdrop">
+      <form class="dm-dialog" id="dmDialogForm">
+        <h2>${escapeHtml(title)}</h2>
+        ${fields.map((field) => `<label class="dm-field-label">${escapeHtml(field.label)}${field.type === "select"
+          ? `<select class="dm-text-input" name="${escapeHtml(field.name)}">${field.options.map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`).join("")}</select>`
+          : `<input class="dm-text-input" name="${escapeHtml(field.name)}" type="${escapeHtml(field.type ?? "text")}" value="${escapeHtml(field.value ?? "")}" required />`}</label>`).join("")}
+        <div class="dm-dialog-actions"><button type="button" class="button" id="dmDialogCancel">Cancel</button><button type="submit" class="button confirm">Continue</button></div>
+      </form>
+    </div>`;
+  const form = document.getElementById("dmDialogForm");
+  document.getElementById("dmDialogCancel")?.addEventListener("click", () => { root.innerHTML = ""; });
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form).entries());
+    root.innerHTML = "";
+    await onSubmit(values);
+  });
+}
+
+function createLocalInstance() {
+  showDialog("Create local instance", [
+    { name: "routerId", label: "Router", type: "select", options: [{ value: "9router", label: "9router" }, { value: "omniroute", label: "OmniRoute" }] },
+    { name: "name", label: "Name", value: "" },
+  ], async (values) => {
+    try {
+      const res = await api.createInstance(values.routerId, { name: values.name || undefined });
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Instance created.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to create instance");
+    }
+  });
+}
+
+function addRemoteInstance() {
+  showDialog("Add remote instance", [
+    { name: "url", label: "URL", type: "url" },
+    { name: "name", label: "Display name" },
+  ], async (values) => {
+    try {
+      const res = await api.saveRemoteInstance(values.url.trim(), values.name.trim() || undefined);
+      if (isErrorResponse(res)) { showToast("error", res.message); return; }
+      showToast("success", "Remote instance added.");
+      await refresh();
+    } catch (e) {
+      showToast("error", e?.message ?? "Failed to add remote instance");
+    }
+  });
+}
+
+function renameFromPrompt(id, currentName) {
+  showDialog("Rename instance", [{ name: "name", label: "Name", value: currentName }], async (values) => {
+    if (values.name?.trim()) await window.dockerManagerActions.renameInstance(id, values.name.trim());
+  });
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) =>
@@ -183,5 +289,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   initSubscriptions();
+  document.getElementById("btnAddInstance")?.addEventListener("click", createLocalInstance);
+  document.getElementById("btnAddRemote")?.addEventListener("click", addRemoteInstance);
   refresh();
 });

@@ -71,8 +71,9 @@ export async function listImages(repository?: string): Promise<DockerImage[]> {
 export async function inspectImage(imageId: string): Promise<unknown | null> {
   try {
     return await getDocker().getImage(imageId).inspect();
-  } catch {
-    return null;
+  } catch (err: unknown) {
+    if ((err as { statusCode?: number }).statusCode === 404) return null;
+    throw err;
   }
 }
 
@@ -173,8 +174,9 @@ export async function inspectContainer(
 ): Promise<Docker.ContainerInspectInfo | null> {
   try {
     return await getDocker().getContainer(id).inspect();
-  } catch {
-    return null;
+  } catch (err: unknown) {
+    if ((err as { statusCode?: number }).statusCode === 404) return null;
+    throw err;
   }
 }
 
@@ -236,23 +238,38 @@ export async function getLogs(
     stream.on("data", (d: Buffer) => chunks.push(d));
     stream.on("end", () => {
       const buf = Buffer.concat(chunks);
-      // Docker multiplexed stream: 8-byte frame headers
-      if (buf.length >= 8 && buf[0] === 1) {
-        let out = "";
-        let i = 0;
-        while (i + 8 <= buf.length) {
-          const size = buf.readUInt32BE(i + 4);
-          out += buf.slice(i + 8, i + 8 + size).toString("utf8");
-          i += 8 + size;
+      let out = "";
+      let offset = 0;
+      let framed = true;
+      while (offset + 8 <= buf.length) {
+        const streamType = buf[offset];
+        const size = buf.readUInt32BE(offset + 4);
+        if ((streamType !== 1 && streamType !== 2) || offset + 8 + size > buf.length) {
+          framed = false;
+          break;
         }
-        out += buf.slice(i).toString("utf8");
-        resolve(out);
-      } else {
-        resolve(buf.toString("utf8"));
+        out += buf.slice(offset + 8, offset + 8 + size).toString("utf8");
+        offset += 8 + size;
       }
+      resolve(framed && offset === buf.length ? out : buf.toString("utf8"));
     });
     stream.on("error", reject);
   });
+}
+
+export function publishedPorts(
+  inspect: Docker.ContainerInspectInfo
+): number[] {
+  const bindings = inspect.NetworkSettings?.Ports;
+  if (!bindings) return [];
+  return Object.values(bindings).flatMap((entries) =>
+    Array.isArray(entries)
+      ? entries.flatMap((entry) => {
+          const port = Number(entry?.HostPort);
+          return Number.isInteger(port) && port > 0 ? [port] : [];
+        })
+      : []
+  );
 }
 
 export function publishedPort(

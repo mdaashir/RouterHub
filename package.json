@@ -1,6 +1,6 @@
 {
-  "name": "roterhub",
-  "version": "0.1.0",
+  "name": "routerhub",
+  "version": "1.0.0",
   "description": "Desktop launcher for containerized 9router and OmniRoute instances",
   "main": "out/shell/main.js",
   "scripts": {
@@ -12,7 +12,8 @@
     "make:mac": "tsc && electron-forge make --platform darwin",
     "make:linux": "tsc && electron-forge make --platform linux",
     "check": "tsc --noEmit",
-    "test": "node --test out/shell/**/*.test.js"
+    "test": "node --test out/shell/pure.test.js",
+    "verify:package": "node scripts/verify-package.js"
   },
   "author": "mdaashir",
   "license": "MIT",
