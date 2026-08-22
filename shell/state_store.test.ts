@@ -6,7 +6,7 @@ import test from "node:test";
 import { StateStore, type SafeStorageLike } from "./state_store";
 
 function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "router-launcher-test-"));
+  return fs.mkdtempSync(path.join(os.tmpdir(), "routerhub-test-"));
 }
 
 const safeStorage: SafeStorageLike = {

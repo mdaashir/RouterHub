@@ -24,8 +24,11 @@ function snapshot() {
     instances: [...dockerManagerStore.instances],
     remoteInstances: [...dockerManagerStore.remoteInstances],
     versions: Object.fromEntries(
-    Object.entries(dockerManagerStore.versions).map(([routerId, versions]) => [routerId, [...versions]])
-  ),
+      Object.entries(dockerManagerStore.versions ?? {}).map(([routerId, versions]) => [
+        routerId,
+        Array.isArray(versions) ? [...versions] : [],
+      ])
+    ),
     operations: [...dockerManagerStore.operations],
     settings: { ...dockerManagerStore.settings },
     runtime: dockerManagerStore.runtime,

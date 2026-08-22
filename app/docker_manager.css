@@ -1,5 +1,5 @@
 /*
- * Router Launcher — Docker Manager UI
+ * RouterHub — Docker Manager UI
  * Same .dm-* / .sv-* class naming, same color-mix() theming,
  * same 6px radius max, same grid sidebar + main layout.
  */
@@ -154,6 +154,45 @@
 .dm-tab-content.active {
   display: flex;
   opacity: 1;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.dm-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: color-mix(in srgb, #000 62%, transparent);
+}
+
+.dm-dialog {
+  width: min(32rem, 100%);
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--dm-line-soft);
+  border-radius: var(--dm-radius-max);
+  background: var(--dm-surface-strong);
+  box-shadow: 0 1.5rem 4rem color-mix(in srgb, #000 45%, transparent);
+}
+
+.dm-dialog h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.dm-dialog .dm-field-label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.dm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 /* ── Cards ──────────────────────────────────────────────────────── */

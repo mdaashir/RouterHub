@@ -2,21 +2,22 @@ import crypto from "crypto";
 import { spawn } from "child_process";
 import fs from "fs";
 import * as adapter from "../docker_adapter";
+import { ReleasesClient } from "../releases_client";
 import { ROUTERS, CUSTOM_ROUTER_ID, getRouter } from "./routers";
 import { isInstallableTag, orderReleases } from "./release_tags";
+import { tagsToPrune } from "./retention";
 import { CODES, toErrorResponse, type ErrorResponse } from "./errors";
-import { ReleasesClient } from "../releases_client";
 
 // Product-level router orchestration. Owns state assembly and the operations
 // that mutate Docker. All Docker mechanics stay in docker_adapter.
 
 const MANAGED_LABELS = {
-  role: "router.launcher.role",
-  router: "router.launcher.router",
-  instance: "router.launcher.id",
+  role: "routerhub.role",
+  router: "routerhub.router",
+  instance: "routerhub.id",
 } as const;
 
-const NETWORK_NAME = "router-launcher";
+const NETWORK_NAME = "routerhub";
 
 function randomSecret(): string {
   return crypto.randomBytes(32).toString("hex");
@@ -85,16 +86,16 @@ export type ListenerFn = (event: ListenerEvent) => void;
 export class DockerManager {
   private stateStore: StateStoreLike;
   private logger: Console;
-  private releaseClient: ReleasesClient;
   private listeners = new Set<ListenerFn>();
   private operations = new Map<string, OperationInfo>();
   private opSeq = 0;
   private lastState: DockerManagerState | null = null;
+  private releases: ReleasesClient;
 
-  constructor(opts: { stateStore: StateStoreLike; logger?: Console; releaseClient?: ReleasesClient }) {
+  constructor(opts: { stateStore: StateStoreLike; logger?: Console; releases?: ReleasesClient }) {
     this.stateStore = opts.stateStore;
     this.logger = opts.logger ?? console;
-    this.releaseClient = opts.releaseClient ?? new ReleasesClient(this.logger);
+    this.releases = opts.releases ?? new ReleasesClient(this.logger);
   }
 
   // ── Events ──────────────────────────────────────────────────────────
@@ -139,6 +140,23 @@ export class DockerManager {
       this.emit("stateChanged");
     }, 5000);
     this.emit("stateChanged");
+  }
+
+  private async runOperation<T>(
+    kind: string,
+    headline: string,
+    work: (update: (patch: Partial<OperationInfo>) => void) => Promise<T>
+  ): Promise<T> {
+    const { opId, update } = this.beginOperation(kind, headline);
+    try {
+      const result = await work(update);
+      this.finishOperation(opId);
+      return result;
+    } catch (err) {
+      const response = toErrorResponse(err);
+      this.finishOperation(opId, response);
+      throw response;
+    }
   }
 
   // ── Runtime ─────────────────────────────────────────────────────────
@@ -285,17 +303,22 @@ export class DockerManager {
     const router = getRouter(routerId);
     if (!router) throw { code: CODES.INVALID_INPUT, message: "Unknown router" };
     const used = new Set<number>();
-    const containers = await adapter.listContainers();
+    const containers = await adapter.listContainers({ [MANAGED_LABELS.role]: "router" });
     for (const c of containers) {
-      for (const port of c.Ports) {
-        if (port.PublicPort) used.add(port.PublicPort);
-      }
+      const inspect = await adapter.inspectContainer(c.Id);
+      if (!inspect) continue;
+      for (const hp of adapter.publishedPorts(inspect)) used.add(hp);
     }
     const alloc: Record<string, number> = {};
     for (const p of router.ports) {
       let wanted = requested?.[p.name] ?? p.defaultHostPort;
-      if (wanted === 0) wanted = p.defaultHostPort;
+      if (!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535) {
+        throw { code: CODES.INVALID_INPUT, message: `Invalid host port for ${p.name}` };
+      }
       while (used.has(wanted)) wanted += 1;
+      if (wanted > 65535) {
+        throw { code: CODES.INVALID_INPUT, message: `No available host port for ${p.name}` };
+      }
       used.add(wanted);
       alloc[p.name] = wanted;
     }
@@ -307,9 +330,13 @@ export class DockerManager {
   async getReleases(routerId: string): Promise<{ releases: unknown[]; tags: string[] }> {
     const router = getRouter(routerId);
     if (!router) throw { code: CODES.INVALID_INPUT, message: "Unknown router" };
-    const releases = await this.releaseClient.listReleases(router.releaseRepo);
+    const releases = await this.releasesClient().listReleases(router.releaseRepo);
     const tags = orderReleases(releases.map((r) => r.tag));
     return { releases, tags };
+  }
+
+  private releasesClient(): ReleasesClient {
+    return this.releases;
   }
 
   // ── Install ─────────────────────────────────────────────────────────
@@ -322,6 +349,7 @@ export class DockerManager {
     const { opId } = this.beginOperation("install", `Installing ${router.label} ${tag}`);
     try {
       await adapter.pullImage(imageRef, () => this.updateOperation(opId, { phase: "pull", indeterminate: true }));
+      await this.pruneImages(routerId);
       await this.refreshState();
       this.finishOperation(opId);
       return { opId };
@@ -332,9 +360,42 @@ export class DockerManager {
     }
   }
 
+  private async pruneImages(routerId: string): Promise<void> {
+    const router = getRouter(routerId);
+    if (!router) return;
+    const configured = this.stateStore.get("settings");
+    const retentionCount = configured && typeof configured === "object"
+      ? (configured as Record<string, unknown>).retentionCount
+      : undefined;
+    const count = typeof retentionCount === "number" && Number.isInteger(retentionCount) && retentionCount >= 0
+      ? retentionCount
+      : 2;
+    const images = await adapter.listImages(router.imageRepo);
+    const tags = images.flatMap((image) =>
+      image.repoTags
+        .filter((ref) => ref.startsWith(`${router.imageRepo}:`))
+        .map((ref) => ref.slice(router.imageRepo.length + 1))
+    );
+    const protectedTags = new Set(
+      (this.lastState?.instances ?? [])
+        .filter((instance) => instance.routerId === routerId && instance.imageTag)
+        .map((instance) => instance.imageTag as string)
+    );
+    const pruneTags = tagsToPrune(tags.map((releaseTag) => ({ releaseTag })), count);
+    for (const image of images) {
+      const imageTags = image.repoTags
+        .filter((ref) => ref.startsWith(`${router.imageRepo}:`))
+        .map((ref) => ref.slice(router.imageRepo.length + 1));
+      if (imageTags.some((tag) => pruneTags.includes(tag)) && !imageTags.some((tag) => protectedTags.has(tag))) {
+        await adapter.removeImage(image.id);
+      }
+    }
+  }
+
   async removeImage(routerId: string, tag: string): Promise<{ ok: true }> {
     const router = getRouter(routerId);
     if (!router) throw { code: CODES.INVALID_INPUT, message: "Unknown router" };
+    if (!isInstallableTag(tag)) throw { code: CODES.INVALID_IMAGE, message: "Unsafe tag" };
     const images = await adapter.listImages(router.imageRepo);
     const target = images.find((img) => img.repoTags.includes(`${router.imageRepo}:${tag}`));
     if (!target) throw { code: CODES.DOCKER_NOT_FOUND, message: "Image not installed" };
@@ -372,37 +433,37 @@ export class DockerManager {
       if (!env[key]) env[key] = randomSecret();
     }
 
-    await adapter.createNetwork(NETWORK_NAME).catch(() => {});
-
-    if (router.needsRedis && router.redisImage) {
-      const redisName = `omniroute-redis-${instanceId.slice(0, 8)}`;
+    const needsRedis = Boolean(router.needsRedis && router.redisImage);
+    if (needsRedis) {
+      await adapter.createNetwork(NETWORK_NAME).catch(() => {});
+      const redisName = "omniroute-redis";
       const redis = await adapter.inspectContainer(redisName);
       if (!redis) {
-        await adapter.pullImage(router.redisImage);
         await adapter.createContainer({
           name: redisName,
-          image: router.redisImage,
-          labels: {
-            [MANAGED_LABELS.role]: "redis",
-            [MANAGED_LABELS.router]: routerId,
-            [MANAGED_LABELS.instance]: instanceId,
-          },
-          volumes: [{ name: `${instanceId}-redis-data`, containerPath: "/data" }],
+          image: router.redisImage!,
+          labels: { [MANAGED_LABELS.role]: "redis" },
+          volumes: [{ name: "omniroute-redis-data", containerPath: "/data" }],
         });
         await adapter.connectToNetwork(redisName, NETWORK_NAME);
         await adapter.startContainer(redisName);
+      } else {
+        await adapter.connectToNetwork(redis.Id, NETWORK_NAME);
+        if (redis.State?.Running !== true) await adapter.startContainer(redisName);
       }
-      env.REDIS_URL = `redis://${redisName}:6379`;
     }
 
+    await adapter.createNetwork(NETWORK_NAME).catch(() => {});
+
     const { opId } = this.beginOperation("create", `Creating ${router.label} instance`);
+    let containerId: string | null = null;
     try {
       this.updateOperation(opId, { phase: "pull", indeterminate: true });
       await adapter.pullImage(`${router.imageRepo}:${tag}`);
       this.updateOperation(opId, { phase: "create" });
       const volumes = router.volumes.map((v) => ({ name: `${instanceId}-${v.name}`, containerPath: v.containerPath }));
       const ports = router.ports.map((p) => ({ containerPort: p.containerPort, hostPort: hostPorts[p.name]! }));
-      const containerId = await adapter.createContainer({ name: containerName, image: `${router.imageRepo}:${tag}`, env, labels, ports, volumes });
+      containerId = await adapter.createContainer({ name: containerName, image: `${router.imageRepo}:${tag}`, env, labels, ports, volumes });
       if (router.needsRedis) {
         await adapter.connectToNetwork(containerId, NETWORK_NAME);
       }
@@ -412,6 +473,11 @@ export class DockerManager {
       this.finishOperation(opId);
       return { opId, instanceId, containerId, hostPorts };
     } catch (err) {
+      if (containerId) {
+        await adapter.removeContainer(containerId, true).catch((rollbackErr) =>
+          this.logger.error("create rollback failed", rollbackErr)
+        );
+      }
       const response = toErrorResponse(err);
       this.finishOperation(opId, response);
       throw response;
@@ -420,23 +486,32 @@ export class DockerManager {
 
   async startInstance(id: string): Promise<{ ok: true }> {
     const inst = await this.findInstance(id);
-    await adapter.startContainer(inst.containerId);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("start", `Starting ${inst.name}`, async (update) => {
+      update({ phase: "start" });
+      await adapter.startContainer(inst.containerId);
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async stopInstance(id: string): Promise<{ ok: true }> {
     const inst = await this.findInstance(id);
-    await adapter.stopContainer(inst.containerId);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("stop", `Stopping ${inst.name}`, async (update) => {
+      update({ phase: "stop" });
+      await adapter.stopContainer(inst.containerId);
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async restartInstance(id: string): Promise<{ ok: true }> {
     const inst = await this.findInstance(id);
-    await adapter.restartContainer(inst.containerId);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("restart", `Restarting ${inst.name}`, async (update) => {
+      update({ phase: "restart" });
+      await adapter.restartContainer(inst.containerId);
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async deleteInstance(id: string, deleteStorage = false): Promise<{ opId: string }> {
@@ -477,9 +552,12 @@ export class DockerManager {
       throw { code: CODES.INVALID_INPUT, message: "Instance name must be 1-80 characters" };
     }
     const inst = await this.findInstance(id);
-    await adapter.renameContainer(inst.containerId, name);
-    await this.refreshState();
-    return { ok: true };
+    return this.runOperation("rename", `Renaming ${inst.name}`, async (update) => {
+      update({ phase: "rename" });
+      await adapter.renameContainer(inst.containerId, name.trim());
+      await this.refreshState();
+      return { ok: true };
+    });
   }
 
   async findInstance(id: string): Promise<InstanceInfo> {
