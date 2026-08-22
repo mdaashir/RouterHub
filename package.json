@@ -1,7 +1,7 @@
 {
   "name": "routerhub",
-  "version": "1.0.0",
-  "description": "Desktop launcher for containerized 9router and OmniRoute instances",
+  "version": "1.1.0",
+  "description": "Desktop application for managing containerized 9router and OmniRoute instances",
   "main": "out/shell/main.js",
   "scripts": {
     "build": "tsc",
