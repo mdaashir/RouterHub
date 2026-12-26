@@ -1,11 +1,11 @@
 # RouterHub
 
-Electron desktop launcher for managing Docker-based **9router** and **OmniRoute** instances.
+Electron desktop application for managing Docker-based **9router** and **OmniRoute** instances.
 
 ## Requirements
 
 - Node.js 22 or newer
-- Docker Desktop running, or installed so the launcher can start it
+- Docker Desktop running, or installed so RouterHub can start it
 - Internet access for pulling images and reading public GitHub releases
 
 ## Development
@@ -49,4 +49,4 @@ RouterHub settings and remote instances are stored under the platform applicatio
 - macOS: `~/Library/Application Support/routerhub/state.json`
 - Linux: `~/.routerhub/state.json`
 
-Electron `safeStorage` is used for credentials when available. If the state file is corrupt, the launcher preserves a timestamped `.corrupt-*` copy before starting with empty state.
+Electron `safeStorage` is used for credentials when available. If the state file is corrupt, RouterHub preserves a timestamped `.corrupt-*` copy before starting with empty state.

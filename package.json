@@ -1,7 +1,7 @@
 {
   "name": "routerhub",
-  "version": "1.0.0",
-  "description": "Desktop launcher for containerized 9router and OmniRoute instances",
+  "version": "1.1.0",
+  "description": "Desktop application for managing containerized 9router and OmniRoute instances",
   "main": "out/shell/main.js",
   "scripts": {
     "build": "tsc",
@@ -12,7 +12,7 @@
     "make:mac": "tsc && electron-forge make --platform darwin",
     "make:linux": "tsc && electron-forge make --platform linux",
     "check": "tsc --noEmit",
-    "test": "node --test out/shell/pure.test.js",
+    "test": "npm run build && node --test out/shell/pure.test.js out/shell/docker_manager/errors.test.js out/shell/docker_manager/release_tags.test.js out/shell/docker_manager/retention.test.js out/shell/state_store.test.js",
     "verify:package": "node scripts/verify-package.js"
   },
   "author": "mdaashir",
